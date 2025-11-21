@@ -1,3 +1,4 @@
 .DS_Store
-data/*
+data/*.csv
+data/*.pkl
 __pycache__/*

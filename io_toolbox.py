@@ -13,11 +13,11 @@ def get_figaro_e3(path='data/matrix_FIGARO-e-ic-io-D_ind-by-ind_millionEUR_2015.
     final = figaro_e3.iloc[:-11,-230:]
     va = figaro_e3.iloc[-11:,:-230]
     tot = figaro_e3.iloc[:-11,:].sum(axis=1)
-    return core, final, va, tot
+    return core, final, va, tot.to_frame()
 
 
 def get_toy_dataset(path='data/toy_examples.xlsx'):
-    full_table = pd.read_excel(path,sheet_name='WIO_SimpleExample')
+    full_table = pd.read_excel(path,sheet_name='WIO_NonInvertible')
     full_table.index = full_table.iloc[:,0]
     full_table = full_table.drop(columns=['Unnamed: 0'])
     full_table.index.name = 'Consumption'
@@ -27,7 +27,7 @@ def get_toy_dataset(path='data/toy_examples.xlsx'):
     tot = full_table.iloc[:-6,9:] 
     sat = full_table.iloc[11:,:-4]
     sat.index.name = 'satellite'
-    return core, final, va, tot
+    return core, final, va, tot.to_frame()
 
 def get_toy_sat(path='data/toy_examples.xlsx'):
     full_table = pd.read_excel(path,sheet_name='WIO_SimpleExample')
@@ -46,6 +46,50 @@ def get_figaro_labour_sat(path='data/matrix_FIGARO-e_employment_OCC_k_2015.csv')
     return sat
 
 
+def get_figaro_country_codes():
+    countries_c2w = pd.read_excel('data/FIGARO_E3_Classification.xlsx',
+                                sheet_name='Country resolution')
+    countries_c2w = countries_c2w.set_index("code")["name"].to_dict()
+    countries_w2c = pd.read_excel('data/FIGARO_E3_Classification.xlsx',
+                                sheet_name='Country resolution')
+    countries_w2c = countries_w2c.set_index("name")["code"].to_dict()
+    return countries_c2w, countries_w2c
+
+def get_figaro_industry_codes():
+    industry_c2w = pd.read_excel('data/FIGARO_E3_Classification.xlsx',
+                                sheet_name='Industry resolution')
+    industry_c2w = industry_c2w.set_index("code")["description"].to_dict()
+    industry_w2c = pd.read_excel('data/FIGARO_E3_Classification.xlsx',
+                                sheet_name='Industry resolution')
+    industry_w2c = industry_w2c.set_index("description")["code"].to_dict()
+    return industry_c2w, industry_w2c
+
+def get_figaro_collapsed_industry_codes():
+    industry_c2w = pd.read_excel('data/FIGARO_E3_Classification.xlsx',
+                                sheet_name='Collapsed Industry resolution')
+    industry_c2w = industry_c2w.set_index("code")["description"].to_dict()
+    industry_w2c = pd.read_excel('data/FIGARO_E3_Classification.xlsx',
+                                sheet_name='Collapsed Industry resolution')
+    industry_w2c = industry_w2c.set_index("description")["code"].to_dict()
+    return industry_c2w, industry_w2c
+
+def get_toy_country_codes():
+    countries_c2w = pd.read_excel('data/toy_examples.xlsx',
+                                    sheet_name='CountryCodes')
+    countries_c2w = countries_c2w.set_index("code")["name"].to_dict()
+    countries_w2c = pd.read_excel('data/toy_examples.xlsx',
+                                sheet_name='CountryCodes')
+    countries_w2c = countries_w2c.set_index("name")["code"].to_dict()
+    return countries_c2w, countries_w2c
+
+def get_toy_industry_codes():
+    industry_c2w = pd.read_excel('data/toy_examples.xlsx',
+                                sheet_name='IndustryCodes')
+    industry_c2w = industry_c2w.set_index("code")["description"].to_dict()
+    industry_w2c = pd.read_excel('data/toy_examples.xlsx',
+                                sheet_name='IndustryCodes')
+    industry_w2c = industry_w2c.set_index("description")["code"].to_dict()
+    return industry_c2w, industry_w2c
 
 @jax.jit
 def fast_matrix_exp(A, n):
@@ -62,7 +106,7 @@ def fast_matrix_exp(A, n):
     return acc_final
 
 
-def get_leontief(core, final, tot, N=30):
+def get_leontief(core, final, tot, N=30, cond_number = 1e-17):
     # N is the amount of recurrences to compute the Leontiev multiplier
 
     # the x vector is just the tot bloc
@@ -74,8 +118,11 @@ def get_leontief(core, final, tot, N=30):
     # the y vector is obtained by summing final demand components
     y = np.array([final.sum(axis=1)]).astype(float).transpose() 
 
-    # we use the matrix exponential because A is non-singular
-    B = fast_matrix_exp(A,N) 
+    if N==np.inf:
+        B = np.linalg.pinv(np.identity(A.shape[0])-A,rcond=cond_number)
+    else:
+        # we use the matrix exponential because A is non-singular
+        B = fast_matrix_exp(A,N) 
     return x,y,A,B
 
 
@@ -86,3 +133,24 @@ def get_sat_coefficients(sat, x):
     l = np.nan_to_num((lb/np.where(x.transpose() == 0, np.nan, x.transpose())).astype(float),nan=0)
     return lb, l
     
+def collapse_industrial_resolution(df,rows=True,columns=True):
+    df2 = df.copy()
+    # Extract current levels
+
+    if rows:
+        lvl0 = df.index.get_level_values(0)       # AR, FIGW1, ...
+        lvl1 = df.index.get_level_values(1)       # A01_A, A01_B, ...
+        # Map the second level to groups: A01_A → A01, etc.
+        lvl1_grouped = lvl1.map(lambda x: x.split("_")[0])
+        df2.index = pd.MultiIndex.from_arrays([lvl0, lvl1_grouped],
+                                            names=df.index.names)
+        df2 = df2.groupby(level=[0, 1]).sum()
+    if columns:
+        lvl0 = df.columns.get_level_values(0)       # AR, FIGW1, ...
+        lvl1 = df.columns.get_level_values(1)       # A01_A, A01_B, ...
+        # Map the second level to groups: A01_A → A01, etc.
+        lvl1_grouped = lvl1.map(lambda x: x.split("_")[0])
+        df2.columns = pd.MultiIndex.from_arrays([lvl0, lvl1_grouped],
+                                        names=df.columns.names)
+        df2 = df2.groupby(level=[0, 1],axis=1).sum()
+    return df2
