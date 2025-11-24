@@ -5,6 +5,19 @@ import jax
 import jax.numpy as jnp
 
 
+def prune(core,va,final,tot,labour_sat):
+    zer_cols = set(core.sum(axis=0).index[core.sum(axis=0)==0])
+    zer_rows = set(core.sum(axis=1).index[core.sum(axis=1)==0])
+    # zer_final = set(final.sum(axis=1).index[final.sum(axis=1)==0])
+    drop_sectors = zer_cols & zer_rows
+
+    pruned_core = core.drop(columns=drop_sectors, index=drop_sectors)
+    pruned_va = va.drop(columns=drop_sectors)
+    pruned_final = final.drop(index=drop_sectors)
+    pruned_tot = tot.drop(index=drop_sectors)
+    pruned_labour_sat = labour_sat.drop(columns=drop_sectors)
+    return pruned_core,pruned_va,pruned_final,pruned_tot,pruned_labour_sat
+
 def get_figaro_e3(path='data/matrix_FIGARO-e-ic-io-D_ind-by-ind_millionEUR_2015.csv'):
     figaro_e3 = pd.read_csv(path)
     figaro_e3.index = figaro_e3['icioiRow']
@@ -27,10 +40,10 @@ def get_toy_dataset(path='data/toy_examples.xlsx'):
     tot = full_table.iloc[:-6,9:] 
     sat = full_table.iloc[11:,:-4]
     sat.index.name = 'satellite'
-    return core, final, va, tot.to_frame()
+    return core, final, va, tot
 
 def get_toy_sat(path='data/toy_examples.xlsx'):
-    full_table = pd.read_excel(path,sheet_name='WIO_SimpleExample')
+    full_table = pd.read_excel(path,sheet_name='WIO_NonInvertible')
     full_table.index = full_table.iloc[:,0]
     full_table = full_table.drop(columns=['Unnamed: 0'])
     full_table.index.name = 'Consumption'
@@ -106,7 +119,7 @@ def fast_matrix_exp(A, n):
     return acc_final
 
 
-def get_leontief(core, final, tot, N=30, cond_number = 1e-17):
+def get_leontief(core, final, tot, va, N=30, cond_number = 1e-17):
     # N is the amount of recurrences to compute the Leontiev multiplier
 
     # the x vector is just the tot bloc
@@ -114,6 +127,8 @@ def get_leontief(core, final, tot, N=30, cond_number = 1e-17):
 
     # here we transpose x to ensure that we are dividing by the total column-wise and not row-wise
     A = np.nan_to_num(np.array((core/np.where(x.transpose() == 0, np.nan, x.transpose()))).astype(float),nan=0)
+    
+    R = np.nan_to_num(np.array((va/np.where(x.transpose() == 0, np.nan, x.transpose()))).astype(float),nan=0)
 
     # the y vector is obtained by summing final demand components
     y = np.array([final.sum(axis=1)]).astype(float).transpose() 
@@ -123,7 +138,7 @@ def get_leontief(core, final, tot, N=30, cond_number = 1e-17):
     else:
         # we use the matrix exponential because A is non-singular
         B = fast_matrix_exp(A,N) 
-    return x,y,A,B
+    return x,y,A,B,R
 
 
 def get_sat_coefficients(sat, x):
