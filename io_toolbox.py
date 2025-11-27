@@ -1,15 +1,14 @@
 
 import pandas as pd
 import numpy as np
-import jax
-import jax.numpy as jnp
 
 
 def prune(core,va,final,tot,labour_sat):
     zer_cols = set(core.sum(axis=0).index[core.sum(axis=0)==0])
     zer_rows = set(core.sum(axis=1).index[core.sum(axis=1)==0])
-    # zer_final = set(final.sum(axis=1).index[final.sum(axis=1)==0])
-    drop_sectors = zer_cols & zer_rows
+    zer_final = set(final.sum(axis=1).index[final.sum(axis=1)==0])
+    zer_va = set(va.sum(axis=0).index[va.sum(axis=0)==0])
+    drop_sectors = zer_cols & zer_rows & zer_final & zer_va
 
     pruned_core = core.drop(columns=drop_sectors, index=drop_sectors)
     pruned_va = va.drop(columns=drop_sectors)
@@ -104,22 +103,8 @@ def get_toy_industry_codes():
     industry_w2c = industry_w2c.set_index("description")["code"].to_dict()
     return industry_c2w, industry_w2c
 
-@jax.jit
-def fast_matrix_exp(A, n):
-    def body_fun(i, state):
-        prd, acc = state
-        acc_new = acc + prd
-        prd_new = prd @ A
-        return (prd_new, acc_new)
-    
-    prd_0 = jnp.identity(A.shape[0], dtype=A.dtype)
-    acc_0 = jnp.zeros_like(A)
-    
-    _, acc_final = jax.lax.fori_loop(0, n, body_fun, (prd_0, acc_0))
-    return acc_final
 
-
-def get_leontief(core, final, tot, va, N=30, cond_number = 1e-17):
+def get_leontief(core, final, tot, va, exact=True, cond_number = 1e-17):
     # N is the amount of recurrences to compute the Leontiev multiplier
 
     # the x vector is just the tot bloc
@@ -133,11 +118,10 @@ def get_leontief(core, final, tot, va, N=30, cond_number = 1e-17):
     # the y vector is obtained by summing final demand components
     y = np.array([final.sum(axis=1)]).astype(float).transpose() 
 
-    if N==np.inf:
-        B = np.linalg.pinv(np.identity(A.shape[0])-A,rcond=cond_number)
+    if exact:
+        B = np.linalg.inv(np.identity(A.shape[0])-A)
     else:
-        # we use the matrix exponential because A is non-singular
-        B = fast_matrix_exp(A,N) 
+        B = np.linalg.pinv(np.identity(A.shape[0])-A,rcond=cond_number)
     return x,y,A,B,R
 
 
