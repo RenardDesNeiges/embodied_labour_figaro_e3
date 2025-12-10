@@ -15,7 +15,7 @@ def prune(core,va,final,tot,labour_sat):
     pruned_final = final.drop(index=drop_sectors)
     pruned_tot = tot.drop(index=drop_sectors)
     pruned_labour_sat = labour_sat.drop(columns=drop_sectors)
-    return pruned_core,pruned_va,pruned_final,pruned_tot,pruned_labour_sat
+    return pruned_core,pruned_va,pruned_final,pruned_tot,pruned_labour_sat, drop_sectors
 
 def get_figaro_e3(path='data/matrix_FIGARO-e-ic-io-D_ind-by-ind_millionEUR_2015.csv'):
     figaro_e3 = pd.read_csv(path)
